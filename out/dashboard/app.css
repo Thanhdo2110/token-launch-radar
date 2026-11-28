@@ -118,6 +118,10 @@ td .name .sub { font-size: 12px; }
 .chip { font-family: var(--font-num); font-size: 12px; color: var(--muted); background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; }
 .chip b { color: var(--ink); font-weight: 600; }
 
+.chip-button { cursor: pointer; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); font: inherit; }
+.chip-button[aria-pressed="true"] { border-color: var(--accent); color: var(--ink); }
+.chip-button:hover { color: var(--ink); }
+
 /* Motion: the page answers, it does not bounce */
 .bar i { transition: width 220ms ease; }
 tbody tr, .tabs button, button.close, .button.primary { transition: background 120ms ease, color 120ms ease; }

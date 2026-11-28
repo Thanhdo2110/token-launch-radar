@@ -8,7 +8,7 @@
   const DATA = window.RADAR;
   if (!DATA) return;
   const app = document.getElementById('board');
-  const state = { q: '', category: 'all', tab: 'pre-token', sort: 'implied', dir: -1, selected: null };
+  const state = { q: '', category: 'all', chain: null, tab: 'pre-token', sort: 'implied', dir: -1, selected: null };
 
   // --- formatting -------------------------------------------------------------
 
@@ -134,6 +134,7 @@
     const q = state.q.trim().toLowerCase();
     return DATA.rows.filter((r) => {
       if (state.category !== 'all' && r.category !== state.category) return false;
+      if (state.chain && !(r.chains || []).includes(state.chain)) return false;
       if (!q) return true;
       return [r.name, r.slug, r.category, (r.chains || []).join(' ')].join(' ').toLowerCase().includes(q);
     });
@@ -201,7 +202,26 @@
       el('div', { class: 'field' }, el('label', { for: 'category', text: 'Category' }), select),
       el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Token status' }), el('div', { class: 'tabs' }, tabButton('pre-token', 'Pre-token'), tabButton('live', 'Live token'))),
       el('span', { class: 'count', text: state.tab === 'pre-token' ? `${filteredRows().length} rows shown` : `${DATA.live.length} live-token protocols` }),
+      chainControls(),
     );
+  };
+
+  // The chain chips: the chains the board actually names, strongest first. One is on at a time; the
+  // chip row is its own filter, beside the search and the category, so a reader can walk one chain's
+  // whole board without touching the dropdowns.
+  const chainControls = () => {
+    const tally = new Map();
+    for (const r of DATA.rows) for (const c of r.chains || []) tally.set(c, (tally.get(c) ?? 0) + 1);
+    const top = Array.from(tally.entries()).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([c]) => c);
+    if (top.length === 0) return null;
+    const chipFor = (c) =>
+      el('button', {
+        type: 'button', class: 'chip chip-button',
+        'aria-pressed': state.chain === c ? 'true' : 'false',
+        onclick: () => { state.chain = state.chain === c ? null : c; writeHash(); render(); },
+      }, c, ' ', el('b', { class: 'num', text: String(tally.get(c)) }));
+    const clear = el('button', { type: 'button', class: 'chip chip-button', onclick: () => { state.chain = null; writeHash(); render(); } }, 'all chains');
+    return el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Chain' }), el('div', { class: 'cal-grid' }, clear, top.map(chipFor)));
   };
 
   const sortHeader = (key, label) =>
@@ -222,7 +242,7 @@
       return el('div', { class: 'panel' }, el('div', { class: 'empty' },
         el('h2', { text: 'No protocol matches that filter' }),
         el('p', { text: 'Clear the search or pick another category to see the board again.' }),
-        el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: () => { state.q = ''; state.category = 'all'; writeHash(); render(); } }),
+        el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: () => { state.q = ''; state.category = 'all'; state.chain = null; writeHash(); render(); } }),
       ));
     }
     const max = list[0].implied_value_usd || 1;
