@@ -64,7 +64,57 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
+
+export { fitOdds, oddsFor, type Odds } from './odds.ts';
+import { fitOdds, oddsFor, type Odds } from './odds.ts';
+
+/** The verdict's stated assumptions, the same on the board and in the page. */
+export const VERDICT = {
+  /** The share of an implied value the farmers collectively capture, as the model states it. */
+  farmer_share: 0.05,
+  /** The round-trip gas and allowance a farm position burns. */
+  gas_usd: 20,
+  /** What an hour of the reader's time is costed at, so the verdict is net, not gross. */
+  hour_usd: 15,
+  /** The setup hours, plus a quarter hour a week the position is held. */
+  setup_hours: 2,
+  weekly_hours: 0.25,
+};
+
+/** The data-quality flags one row carries: what the record is missing, never a judgement of the protocol. */
+export function integrityFlags(p: SnapshotProtocol, age: number | null): string[] {
+  const flags: string[] = [];
+  if (p.listed_at === null || age === null) flags.push('age-unknown');
+  if (p.change_7d === null) flags.push('growth-unreported');
+  else if (Math.abs(p.change_7d) > 60) flags.push('growth-outlier');
+  if (p.tvl_usd < 5_000_000) flags.push('below-index-floor');
+  if ((p.chains?.length ?? 0) === 0) flags.push('no-chain-named');
+  return flags;
+}
+
+/** One row's verdict: the odds, the stated assumptions, and the net per hour of holding. */
+export function verdictFor(implied: number, odds: number, holdDays: number | null): {
+  launch_odds: number;
+  expected_payout_usd: number;
+  hours: number;
+  costs_usd: number;
+  net_usd: number;
+  net_per_hour_usd: number;
+} {
+  const hours = VERDICT.setup_hours + ((holdDays ?? 30) / 7) * VERDICT.weekly_hours;
+  const expected = odds * implied * VERDICT.farmer_share;
+  const costs = VERDICT.gas_usd + hours * VERDICT.hour_usd;
+  const net = expected - costs;
+  return {
+    launch_odds: Math.round(odds * 1000) / 1000,
+    expected_payout_usd: Math.round(expected),
+    hours: Math.round(hours * 10) / 10,
+    costs_usd: Math.round(costs),
+    net_usd: Math.round(net),
+    net_per_hour_usd: hours > 0 ? Math.round(net / hours) : 0,
+  };
+}
 
 export type { Calibration } from './fit.ts';
 export { fitRadar, impliedOfFit, type Fit } from './fit.ts';
@@ -101,6 +151,19 @@ export interface BoardRow {
   token_status: 'pre-token';
   age_days: number | null;
   implied_value_usd: number;
+  /** The peers' share of protocols like this one that carry a token: the launch odds, 0..1. */
+  launch_odds: number;
+  /** The costed verdict: what a farm position nets per hour under the stated assumptions. */
+  verdict: {
+    launch_odds: number;
+    expected_payout_usd: number;
+    hours: number;
+    costs_usd: number;
+    net_usd: number;
+    net_per_hour_usd: number;
+  };
+  /** What the record is missing for this row, so a reader knows what the numbers stand on. */
+  integrity: string[];
   model: {
     base_multiple: number;
     category_multiple: number;
@@ -130,6 +193,11 @@ export interface RadarRow {
   growth_multiplier: number;
   maturity_multiplier: number;
   category_multiple: number;
+  launch_odds: number;
+  net_per_hour_usd: number;
+  integrity: string[];
+  /** The full costed verdict, so the detail view can show the math, not just the result. */
+  verdict: BoardRow['verdict'];
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value, not a model's. */
@@ -151,6 +219,8 @@ export interface RadarData {
   model: ModelConstants;
   model_version: string;
   fit: Fit;
+  odds: Odds;
+  verdict: typeof VERDICT;
   watchlist_size: number;
   board_size: number;
   early_size: number;
@@ -241,9 +311,11 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL, fi
   for (const p of early) chosen.set(p.slug, p);
 
   const asOfMs = Date.parse(`${snapshot.as_of}T00:00:00Z`);
+  const oddsModel = fitOdds(snapshot);
   const scored = [...chosen.values()].map((p) => {
     const s = impliedOfFit(p, asOfMs, fit);
-    return { p, ...s };
+    const odds = oddsFor(p, asOfMs, oddsModel);
+    return { p, ...s, odds };
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   return scored.map((s, i) => ({
@@ -261,6 +333,9 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL, fi
     token_status: 'pre-token',
     age_days: s.ageDays,
     implied_value_usd: s.implied,
+    launch_odds: Math.round(s.odds * 1000) / 1000,
+    verdict: verdictFor(s.implied, s.odds, s.ageDays),
+    integrity: integrityFlags(s.p, s.ageDays),
     model: {
       base_multiple: model.base_multiple,
       category_multiple: s.categoryMultiple,
@@ -298,6 +373,10 @@ export function radarRow(row: BoardRow, watchlist: Set<string>): RadarRow {
     rank: row.rank,
     slug: row.slug,
     watchlisted: watchlist.has(row.slug),
+    launch_odds: row.launch_odds,
+    net_per_hour_usd: row.verdict.net_per_hour_usd,
+    integrity: row.integrity,
+    verdict: row.verdict,
     name: row.name,
     category: row.category,
     chains: row.chains,
@@ -316,6 +395,7 @@ export function radarRow(row: BoardRow, watchlist: Set<string>): RadarRow {
 /** Everything the dashboard renders, from the snapshot. */
 export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL, fit: Fit = fitRadar(snapshot)): { board: BoardRow[]; radar: RadarData } {
   const board = buildBoard(snapshot, model, fit);
+  const oddsModel = fitOdds(snapshot);
   const live = liveRows(snapshot);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
   const radar: RadarData = {
@@ -325,6 +405,8 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL, fi
     model,
     model_version: MODEL_VERSION,
     fit,
+    odds: oddsModel,
+    verdict: VERDICT,
     watchlist_size: snapshot.watchlist.length,
     board_size: board.length,
     early_size: early,

@@ -26,6 +26,7 @@
     if (days >= 365) return `${(days / 365).toFixed(1)}y`;
     return `${Math.max(0, Math.round(days))}d`;
   };
+  const oddsText = (o) => (o === null || o === undefined || !Number.isFinite(o) ? 'n/a' : `${Math.round(o * 100)}%`);
   const chainList = (r) => (r.chains && r.chains.length ? r.chains.slice(0, 2).join(', ') : 'an unnamed chain');
 
   // --- the model, as the page runs it ----------------------------------------
@@ -145,6 +146,8 @@
       if (state.sort === 'tvl') return r.tvl_usd;
       if (state.sort === 'growth') return r.change_7d === null ? -Infinity : r.change_7d;
       if (state.sort === 'age') return r.age_days === null ? Infinity : r.age_days;
+      if (state.sort === 'odds') return r.launch_odds ?? 0;
+      if (state.sort === 'net') return r.net_per_hour_usd ?? 0;
       return r.implied_value_usd;
     };
     return list.slice().sort((a, b) => {
@@ -267,6 +270,8 @@
           el('div', { class: 'bar', 'aria-hidden': 'true' }, el('i', { style: `width:${Math.max(3, Math.round((r.implied_value_usd / max) * 100))}%` })),
           el('span', { class: 'num', text: compactUsd(r.implied_value_usd) }),
         )),
+        el('td', { class: 'num', text: oddsText(r.launch_odds) }),
+        el('td', { class: `num ${r.net_per_hour_usd >= 0 ? 'pos' : 'neg'}`, text: `${compactUsd(r.net_per_hour_usd)}/h` }),
         el('td', null, el('span', { class: 'status', text: 'no token' })),
       ));
     }
@@ -281,6 +286,8 @@
             sortHeader('growth', '7d'),
             sortHeader('age', 'Age'),
             sortHeader('implied', 'Implied value'),
+            sortHeader('odds', 'Odds'),
+            sortHeader('net', 'Net per hour'),
             el('th', { scope: 'col', text: 'Token' }),
           )),
           tbody,
@@ -342,6 +349,25 @@
       el('h3', { text: 'The category offsets' }),
       el('div', { class: 'cal-grid' }, categories.map((c) => el('span', { class: 'chip' }, c, ' ', el('b', { class: 'num', text: `x${Math.exp(fit.offsets[c]).toFixed(2)}` })))),
       el('p', { class: 'sub', text: 'An offset is a category\'s excess over the universe\'s own base multiple, shrunk toward zero when few live rows back it, so one protocol cannot carry a category. A category the live set never prices scores the bare intercept. The early radar is every pre-token protocol below the watchlist floor, by TVL, and the live-token protocols are set aside with their market caps shown.' }),
+      el('h3', { text: 'The launch odds, from the peers\' record' }),
+      (() => {
+        const o = DATA.odds || { kept: {}, rates: {}, global: 0.5, brier: {}, k: 8, records: 0, bands: [] };
+        const oddsRows = [
+          ['The record\'s global share', o.brier.global, o.kept.global],
+          ['+ by category', o.brier.byCategory, o.kept.category],
+          ['+ by age band', o.brier.byBand, o.kept.band],
+          ['+ by category and band', o.brier.byBoth, o.kept.category && o.kept.band],
+        ];
+        const bands = o.bands || [];
+        return [
+          el('p', { class: 'sub', text: `The board never promises a token. It reads the peers' record: every protocol in the snapshot is either pre-token or carries one, so the cross-sectional share is how often a launch has happened by an age, and ${o.records} records say it. Each rate is shrunk toward the level above by k=${o.k} until enough rows back it, and each conditioning is kept only when it lowers the Brier score on 5 held-out folds.` }),
+          el('div', { class: 'cal-grid' }, oddsRows.map(([label, value, wasKept]) =>
+            el('span', { class: 'chip' }, label, ' ', el('b', { class: 'num', text: value === undefined || value === null ? 'n/a' : Number(value).toFixed(4) }), ' ', wasKept ? 'kept' : 'refused'))),
+          el('p', { class: 'sub', text: `Age bands: ${bands.join(', ')}. The kept rates feed each row's odds and its costed verdict; a cell the record never priced scores the global share. This is the record's own frequency, not a promise about any protocol.` }),
+        ];
+      })(),
+      el('h3', { text: 'The verdict\'s assumptions' }),
+      el('p', { class: 'sub', text: `Every row's net-per-hour verdict prices its assumptions in the open: the farmers capture ${Math.round((DATA.verdict?.farmer_share ?? 0.05) * 100)}% of an implied value, a position burns $${DATA.verdict?.gas_usd ?? 20} of gas and $${DATA.verdict?.hour_usd ?? 15} an hour over ${DATA.verdict?.setup_hours ?? 2} setup hours plus ${(DATA.verdict?.weekly_hours ?? 0.25) * 60} minutes a week held. Change any figure and the verdict reprices; the odds and the implied value stay the record's and the fit's.` }),
     );
   };
 
@@ -365,6 +391,22 @@
       el('button', { class: 'close', type: 'button', 'aria-label': 'Close details', text: 'Close', onclick: () => dialog.close() }),
     ));
     const recomputed = impliedOf(row, DATA.fit);
+    const v = row.verdict || {};
+    dialog.appendChild(el('section', { class: 'detail-section' },
+      el('h3', { text: 'The farm verdict' }),
+      el('div', { class: 'equation' },
+        el('div', null, el('span', { text: 'Launch odds' }), el('b', { class: 'num', text: oddsText(row.launch_odds) })),
+        el('div', null, el('span', { text: 'Farmer share assumed' }), el('b', { class: 'num', text: `${Math.round((DATA.verdict?.farmer_share ?? 0.05) * 100)}%` })),
+        el('div', null, el('span', { text: 'Expected payout' }), el('b', { class: 'num', text: compactUsd(v.expected_payout_usd) })),
+        el('div', null, el('span', { text: 'Hours of holding' }), el('b', { class: 'num', text: String(v.hours) })),
+        el('div', null, el('span', { text: 'Costs (gas + time)' }), el('b', { class: 'num', text: compactUsd(v.costs_usd) })),
+        el('div', null, el('span', { text: 'Net per hour' }), el('b', { class: 'num', text: `${compactUsd(v.net_per_hour_usd)}/h` })),
+      ),
+      el('p', { class: 'sub', text: `The verdict reads: if the peers' record holds, this launch's implied value of ${compactUsd(row.implied_value_usd)} times the ${(DATA.verdict?.farmer_share ?? 0.05) * 100}% farmers capture, times the ${oddsText(row.launch_odds)} odds, minus $${(DATA.verdict?.gas_usd ?? 20)} of gas and $${DATA.verdict?.hour_usd ?? 15} an hour over ${v.hours} hours, nets about ${compactUsd(v.net_usd)} — ${compactUsd(v.net_per_hour_usd)} an hour. The share and the hour price are assumptions, stated so you can reprice them; the odds are the record's, not a promise.` }),
+      row.integrity && row.integrity.length > 0
+        ? el('div', { class: 'cal-grid' }, row.integrity.map((f) => el('span', { class: 'chip' }, f)))
+        : el('p', { class: 'sub', text: 'Integrity: the record carries everything this row needs — no flags.' }),
+    ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Implied value' }),
       el('div', { class: 'equation' },
@@ -382,7 +424,7 @@
     const catMultiple = Math.exp(DATA.fit.coefs.intercept + (catOffset ?? 0));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Where this category sits' }),
-      el('p', { class: 'sub', text: `The comparable universe's bare base is x${universe.toFixed(3)} of TVL. ${row.category ? `${row.category} carries ${catOffset === undefined ? 'no live comparison, so it scores the bare base' : `a live comparison the folds kept, x${catMultiple.toFixed(3)}`}` : 'no category on record, so it scores the bare base'}. ${row.watchlisted ? 'This row is on the snapshot's own watchlist: the floor the board must cover.' : 'This row is early radar: below the watchlist floor, scored by the same fit.'}` }),
+      el('p', { class: 'sub', text: `The comparable universe's bare base is x${universe.toFixed(3)} of TVL. ${row.category ? `${row.category} carries ${catOffset === undefined ? 'no live comparison, so it scores the bare base' : `a live comparison the folds kept, x${catMultiple.toFixed(3)}`}` : 'no category on record, so it scores the bare base'}. ${row.watchlisted ? 'This row is on the snapshot\'s own watchlist: the floor the board must cover.' : 'This row is early radar: below the watchlist floor, scored by the same fit.'}` }),
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan' }),
