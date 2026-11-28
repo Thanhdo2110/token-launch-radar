@@ -30,17 +30,18 @@
 
   // --- the model, as the page runs it ----------------------------------------
 
-  // The page recomputes a row from the snapshot figures and checks the number board.json carries, so
-  // the page's code and the board's data are visibly the same arithmetic. The multiple is the row's
-  // category's calibration: the median market cap to TVL ratio of the live-token protocols in the same
-  // category, shrunk toward the snapshot-wide median when few live rows back it. No name is special-cased.
-  const impliedOf = (row, model) => {
-    const growth = Math.min(model.growth_cap, Math.max(model.growth_floor, row.change_7d ?? 0));
-    const growthMult = 1 + (growth / 100) * model.growth_weight;
-    const age = row.age_days ?? model.unknown_age_days;
-    const maturity = model.maturity_floor + (Math.min(Math.max(age, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
-    const multiple = typeof row.category_multiple === 'number' ? row.category_multiple : model.base_multiple;
-    return Math.max(1, Math.round(row.tvl_usd * multiple * growthMult * maturity));
+  // The page recomputes a row straight from the fit the board was ranked by — the fit's intercept
+  // plus the category's offset, the fitted growth slope, and the age term only where the held-out
+  // folds kept it — and checks the number board.json carries, so the page's code and the board's
+  // data are visibly the same arithmetic. No protocol name is special-cased.
+  const round4 = (x) => Math.round(x * 1e4) / 1e4;
+  const impliedOf = (row, fit) => {
+    const growth = Math.min(DATA.model.growth_cap, Math.max(DATA.model.growth_floor, row.change_7d ?? 0));
+    const categoryMultiple = round4(Math.exp(fit.coefs.intercept + (fit.offsets[row.category] ?? 0)));
+    const growthMultiplier = round4(Math.exp(fit.coefs.growth * (growth / 100)));
+    const ageYears = (row.age_days ?? fit.medianAgeYears) / 365.25;
+    const maturityMultiplier = fit.kept.age ? round4(Math.exp(fit.coefs.ageYears * ageYears)) : 1;
+    return Math.max(1, Math.round(row.tvl_usd * categoryMultiple * growthMultiplier * maturityMultiplier));
   };
 
   // --- a tiny element builder -------------------------------------------------
@@ -292,19 +293,28 @@
   };
 
   const modelPanel = () => {
-    const m = DATA.model;
-    const cal = DATA.calibration || { multiple_of: {}, global_median: m.base_multiple, samples_of: {} };
-    const categories = Object.keys(cal.multiple_of).sort((a, b) => cal.multiple_of[b] - cal.multiple_of[a]);
+    const fit = DATA.fit || { kept: { tvl: true, growth: false, category: false, age: false }, coefs: { intercept: 0, growth: 0, ageYears: 0 }, offsets: {}, globalMultiple: DATA.model.base_multiple, rmse: {}, folds: 5, lessons: 0, categories: 0 };
+    const categories = Object.keys(fit.offsets).sort((a, b) => fit.offsets[b] - fit.offsets[a]);
+    const fmtMult = (v) => Math.exp(v).toFixed(2);
+    const rowsOf = [
+      ['TVL only (the universe\'s median multiple)', fit.rmse.global, fit.kept.tvl],
+      ['+ seven-day growth', fit.rmse.withGrowth, fit.kept.growth],
+      ['+ category offsets', fit.rmse.withGrowthAndCategory, fit.kept.category],
+      ['+ age with no token', fit.rmse.withAge, fit.kept.age],
+    ];
     return el('section', { class: 'panel model' },
       el('h2', { text: 'How implied value is computed' }),
-      el('p', { class: 'sub', text: 'Every row is scored by one function of the snapshot figures. No protocol name is special-cased, and no row is hand-picked.' }),
+      el('p', { class: 'sub', text: 'The model prices a launch as a multiple of TVL and learns that multiple from the snapshot\'s own live-token protocols, the ones the market has already priced at or above the watchlist floor. Every candidate term is fitted, then kept only when it lowers the error on held-out folds the fit never saw. No protocol name is special-cased, and no row is hand-picked.' }),
       el('div', { class: 'formula' },
-        `implied = round( tvl_usd x categoryMultiple x (1 + clamp(change_7d, ${m.growth_floor}, ${m.growth_cap}) / 100 x ${m.growth_weight}) x (${m.maturity_floor} + min(age_days, ${m.maturity_days}) / ${m.maturity_days} x ${m.maturity_range}) )`,
+        `implied = round( tvl_usd x categoryMultiple x growthMultiplier x maturityMultiplier )\n          categoryMultiple = exp( fit intercept + category offset )\n          growthMultiplier = exp( ${fit.coefs.growth.toFixed(4)} x clamp(change_7d, ${DATA.model.growth_floor}, ${DATA.model.growth_cap}) / 100 )`,
       ),
-      el('h3', { text: 'The category multiple, from the snapshot itself' }),
-      el('p', { class: 'sub', text: `The multiple is the median market cap to TVL ratio of the protocols that already carry a token in the same category. Categories with few live comparisons shrink toward the snapshot-wide median (${cal.global_median.toFixed(2)}), so one row cannot carry a category. ${categories.length} categories carry live comparisons.` }),
-      el('div', { class: 'cal-grid' }, categories.map((c) => el('span', { class: 'chip' }, c, ' ', el('b', { class: 'num', text: cal.multiple_of[c].toFixed(2) }), ` (${cal.samples_of[c]})`))),
-      el('p', { class: 'sub', text: `TVL and seven-day growth come from the snapshot. Age is the time since the protocol was first listed, the best record of how long it has run with no token; an unlisted age uses ${m.unknown_age_days} days. The early radar is every pre-token protocol below the watchlist floor, by TVL, and the live-token protocols are set aside with their market caps shown.` }),
+      el('h3', { text: 'What the held-out folds kept' }),
+      el('div', { class: 'cal-grid' }, rowsOf.map(([label, value, wasKept]) =>
+        el('span', { class: 'chip' }, label, ' ', el('b', { class: 'num', text: value === undefined || value === null ? 'n/a' : Number(value).toFixed(3) }), ' ', wasKept ? 'kept' : 'refused'))),
+      el('p', { class: 'sub', text: `RMSE is in log points, so e^rmse is the typical factor of error; each number is the error on ${fit.folds} held-out folds the fit did not train on, over ${fit.lessons} market-priced protocols in ${fit.categories} categories. Growth and the category offsets lowered the held-out error and stayed; age with no token did not, so it is not a value term. The comparable universe prices a launch at ${fit.globalMultiple.toFixed(2)}x TVL before any category or growth adjustment.` }),
+      el('h3', { text: 'The category offsets' }),
+      el('div', { class: 'cal-grid' }, categories.map((c) => el('span', { class: 'chip' }, c, ' ', el('b', { class: 'num', text: `x${Math.exp(fit.offsets[c]).toFixed(2)}` })))),
+      el('p', { class: 'sub', text: 'An offset is a category\'s excess over the universe\'s own base multiple, shrunk toward zero when few live rows back it, so one protocol cannot carry a category. A category the live set never prices scores the bare intercept. The early radar is every pre-token protocol below the watchlist floor, by TVL, and the live-token protocols are set aside with their market caps shown.' }),
     );
   };
 
@@ -327,7 +337,7 @@
       ),
       el('button', { class: 'close', type: 'button', 'aria-label': 'Close details', text: 'Close', onclick: () => dialog.close() }),
     ));
-    const recomputed = impliedOf(row, DATA.model);
+    const recomputed = impliedOf(row, DATA.fit);
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Implied value' }),
       el('div', { class: 'equation' },
@@ -338,7 +348,7 @@
         el('div', null, el('span', { text: 'Growth multiplier' }), el('b', { class: 'num', text: String(row.growth_multiplier) })),
         el('div', null, el('span', { text: 'Maturity multiplier' }), el('b', { class: 'num', text: String(row.maturity_multiplier) })),
       ),
-      el('p', { class: 'sub', text: `Model ${DATA.model_version}: the same function scores every protocol. The multiple is ${(row.category || 'the snapshot-wide median')}'s calibrated market cap to TVL ratio, ${row.category_multiple}. The page recomputes this row as ${compactUsd(recomputed)}${recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.'} This is an estimate, not a price.` }),
+      el('p', { class: 'sub', text: `Model ${DATA.model_version}, fitted on the snapshot's own live-token protocols and kept to the terms held-out folds did not refuse. The multiple is ${(row.category || 'the unpriced universe')}\'s base, x${row.category_multiple}. The page recomputes this row as ${compactUsd(recomputed)}${recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.'} This is an estimate, not a price.` }),
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan' }),
