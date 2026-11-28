@@ -394,9 +394,31 @@
     if (state.selected) openDetail(state.selected);
   }
 
+  // Keyboard: the board is driven from the keys too. Arrow keys walk the rows and open the detail
+  // drawer, j and k step the same walk, Escape closes the drawer — no mouse required anywhere.
+  function moveSelection(offset) {
+    const list = sortedRows(filteredRows());
+    if (list.length === 0) return;
+    const at = list.findIndex((r) => r.slug === state.selected);
+    const next = at < 0 ? 0 : Math.min(list.length - 1, Math.max(0, at + offset));
+    openDetail(list[next].slug);
+  }
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (dialog.open) dialog.close();
+      return;
+    }
+    const typing = e.target instanceof HTMLElement && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT');
+    if (typing || state.tab !== 'pre-token') return;
+    if (e.key === 'ArrowDown' || e.key === 'j') {
+      e.preventDefault();
+      moveSelection(dialog.open ? 1 : 0);
+    } else if (e.key === 'ArrowUp' || e.key === 'k') {
+      e.preventDefault();
+      moveSelection(-1);
+    }
+  });
+
   readHash();
   render();
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && dialog.open) dialog.close();
-  });
 })();
