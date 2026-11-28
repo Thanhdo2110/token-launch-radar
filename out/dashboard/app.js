@@ -92,12 +92,19 @@
     const chain = r.chains && r.chains.length ? r.chains[0] : 'its main chain';
     const capital = capitalFor(r);
     const hold = holdDaysFor(r.age_days);
+    const share = (capital / Math.max(r.tvl_usd, 1)) * 100;
+    const sizeNote = share < 0.001
+      ? `Your $${capital} is a rounding error next to the $${Math.round(r.tvl_usd / 1e6)}M already deposited, so your size cannot move the pool's price.`
+      : share < 0.1
+        ? `Your $${capital} is about ${share.toFixed(4)}% of the $${Math.round(r.tvl_usd / 1e6)}M pool, small enough to enter and leave without moving the price.`
+        : `The pool holds $${Math.round(r.tvl_usd / 1e6)}M; keep your $${capital} in its largest pool and avoid the thin ones.`;
     return [
       { text: 'Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.', cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
       { text: actionFor(r, capital, chain), cost: `$${capital} of capital and about $${capital >= 150 ? 8 : 4} of gas`, time: '15 minutes to set up' },
+      { text: sizeNote, cost: 'nothing but the position itself', time: 'a one-off check' },
       { text: 'Make one qualifying action each week, such as a deposit, a borrow, a swap or a vote.', cost: 'about $2 of gas a week', time: '10 minutes a week' },
       { text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot.`, cost: `the $${capital} stays in the position`, time: `${hold} days` },
-      { text: "Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.", cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
+      { text: "Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes; approve no token beyond the contracts you are using.", cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
       { text: 'Write the wallet, the dates and every transaction in a farm log so you can repeat the position or unwind it.', cost: 'nothing but the log', time: '5 minutes' },
     ].map(stepText);
   };
