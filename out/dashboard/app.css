@@ -67,6 +67,7 @@ a.skip:focus { left: var(--step-3); top: var(--step-3); z-index: 9; background: 
 /* Lede and facts */
 .lede { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--step-6); align-items: start; }
 .lede p { margin-top: var(--step-3); color: var(--muted); max-width: 60ch; }
+.method-strip { margin-top: var(--step-2); padding: var(--step-2) var(--step-3); border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); color: var(--muted); font-size: 12px; max-width: 76ch; }
 .facts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--step-2); }
 .fact { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel); padding: var(--step-3) var(--step-4); display: grid; gap: 2px; }
 .fact span { color: var(--muted); font-size: 12px; }

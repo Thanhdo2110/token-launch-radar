@@ -8,7 +8,7 @@ A radar for protocols whose token does not exist yet, built by an AI agent for
 make.fun's token-radar-01 bounty: it reads a sealed DefiLlama snapshot, ranks every
 pre-token protocol by an implied value, and hands each row a concrete farm plan.
 
-## The value model (radar-4)
+## The value model (radar-5)
 
 ```
 implied = round( tvl_usd × categoryMultiple × growth × maturity )
@@ -21,7 +21,15 @@ implied = round( tvl_usd × categoryMultiple × growth × maturity )
 - **growth** — the seven-day TVL change, clamped, weighted 0.5.
 - **maturity** — a function of how long the protocol has run with no token.
 
-## The launch odds and the verdict (radar-4)
+## The launch odds and the verdict (radar-5)
+
+```
+implied_low/high = implied x exp(-band90), implied x exp(+band90)
+```
+
+- **band90** — the 90th percentile of |residual| the final fit leaves on its own
+  lessons (1.75 log points here, about x5.7 either way): every implied value is
+  shown with its honest range, and the board ranks the midpoints.
 
 ```
 launch_odds = peers' share of protocols in this category and age band that already carry a token

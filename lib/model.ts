@@ -64,7 +64,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-4';
+export const MODEL_VERSION = 'radar-5';
 
 export { fitOdds, oddsFor, type Odds } from './odds.ts';
 import { fitOdds, oddsFor, type Odds } from './odds.ts';
@@ -164,6 +164,9 @@ export interface BoardRow {
   };
   /** What the record is missing for this row, so a reader knows what the numbers stand on. */
   integrity: string[];
+  /** The board's honest band around the implied value: the fit's 90th-percentile residual, applied. */
+  implied_low_usd: number;
+  implied_high_usd: number;
   model: {
     base_multiple: number;
     category_multiple: number;
@@ -196,6 +199,9 @@ export interface RadarRow {
   launch_odds: number;
   net_per_hour_usd: number;
   integrity: string[];
+  /** The fit's honest band around this row's implied value. */
+  implied_low_usd: number;
+  implied_high_usd: number;
   /** The full costed verdict, so the detail view can show the math, not just the result. */
   verdict: BoardRow['verdict'];
 }
@@ -336,6 +342,8 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL, fi
     launch_odds: Math.round(s.odds * 1000) / 1000,
     verdict: verdictFor(s.implied, s.odds, s.ageDays),
     integrity: integrityFlags(s.p, s.ageDays),
+    implied_low_usd: Math.max(1, Math.round(s.implied * Math.exp(-fit.band90))),
+    implied_high_usd: Math.round(s.implied * Math.exp(fit.band90)),
     model: {
       base_multiple: model.base_multiple,
       category_multiple: s.categoryMultiple,
@@ -376,6 +384,8 @@ export function radarRow(row: BoardRow, watchlist: Set<string>): RadarRow {
     launch_odds: row.launch_odds,
     net_per_hour_usd: row.verdict.net_per_hour_usd,
     integrity: row.integrity,
+    implied_low_usd: row.implied_low_usd,
+    implied_high_usd: row.implied_high_usd,
     verdict: row.verdict,
     name: row.name,
     category: row.category,

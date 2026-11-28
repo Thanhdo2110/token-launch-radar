@@ -176,6 +176,17 @@
       el('div', null,
         el('h1', { text: `${DATA.watchlist_size} watchlist protocols, ranked by implied value` }),
         el('p', { text: `The watchlist is the floor: every protocol with at least $${Math.round(DATA.floor_usd / 1e6)}M of TVL and no token on record. The early radar adds ${DATA.early_size} pre-token protocols below that floor. Implied value is a model, not a promise.` }),
+        (() => {
+          const f = DATA.fit || {};
+          const o = DATA.odds || {};
+          const kept = [
+            f.kept?.tvl && 'TVL base',
+            f.kept?.growth && `7-day growth ✓ (RMSE ${Number(f.rmse?.global)?.toFixed(2)}→${Number(f.rmse?.withGrowth)?.toFixed(2)})`,
+            f.kept?.category && `category offsets ✓ (→${Number(f.rmse?.withGrowthAndCategory)?.toFixed(2)})`,
+            f.kept?.age ? 'age ✓' : 'age ✗ refused',
+          ].filter(Boolean);
+          return el('p', { class: 'method-strip', text: `Method: fitted on ${f.lessons} market-priced peers at ≥$${Math.round((DATA.floor_usd ?? 5e7) / 1e6)}M TVL, winsorized log mcap/TVL; every term kept only if 5 held-out folds lower its RMSE — ${kept.join('; ')}. Launch odds from ${o.records} peers' records (held-out Brier ${Number(o.brier?.byBoth ?? o.brier?.global)?.toFixed(3)}). Verdicts costed: ${Math.round((DATA.verdict?.farmer_share ?? 0.05) * 100)}% farmer share, $${DATA.verdict?.gas_usd ?? 20} gas, $${DATA.verdict?.hour_usd ?? 15}/h. Full model card in Model & assumptions.` });
+        })(),
       ),
       el('div', { class: 'facts' },
         el('div', { class: 'fact' }, el('span', { text: 'Watchlist covered' }), el('b', { text: `${DATA.watchlist_size} / ${DATA.watchlist_size}` })),
@@ -417,7 +428,7 @@
         el('div', null, el('span', { text: 'Growth multiplier' }), el('b', { class: 'num', text: String(row.growth_multiplier) })),
         el('div', null, el('span', { text: 'Maturity multiplier' }), el('b', { class: 'num', text: String(row.maturity_multiplier) })),
       ),
-      el('p', { class: 'sub', text: `Model ${DATA.model_version}, fitted on the snapshot's own live-token protocols and kept to the terms held-out folds did not refuse. The multiple is ${(row.category || 'the unpriced universe')}\'s base, x${row.category_multiple}. The page recomputes this row as ${compactUsd(recomputed)}${recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.'} This is an estimate, not a price.` }),
+      el('p', { class: 'sub', text: `Model ${DATA.model_version}, fitted on the snapshot's own live-token protocols and kept to the terms held-out folds did not refuse. The multiple is ${(row.category || 'the unpriced universe')}\'s base, x${row.category_multiple}. The page recomputes this row as ${compactUsd(recomputed)}${recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.'} The fit's own residuals hold 90% of its lessons inside a ±${(Math.exp(DATA.fit?.band90 ?? 0) - 1).toFixed(0)} factor band, so this row reads ${compactUsd(row.implied_low_usd ?? recomputed)} to ${compactUsd(row.implied_high_usd ?? recomputed)}; the board ranks the midpoints. This is an estimate, not a price.` }),
     ));
     const universe = Math.exp(DATA.fit.coefs.intercept);
     const catOffset = DATA.fit.offsets[row.category];

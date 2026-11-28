@@ -40,6 +40,8 @@ export interface Fit {
   categories: number;
   /** The median age the fit uses when a protocol's listing day is unknown. */
   medianAgeYears: number;
+  /** The 90th percentile of |residual| the final fit leaves on its own lessons, in log points: the band the board shows around every implied value. */
+  band90: number;
 }
 
 const DAY_MS = 86_400_000;
@@ -173,6 +175,7 @@ export function fitRadar(snapshot: Snapshot, folds = 5): Fit {
       lessons: lessons.length,
       categories: new Set(lessons.map((l) => l.category)).size,
       medianAgeYears: medianAge,
+      band90: 0,
     };
   }
   const order = lessons.slice().sort((a, b) => (a.slug < b.slug ? -1 : 1));
@@ -239,6 +242,16 @@ export function fitRadar(snapshot: Snapshot, folds = 5): Fit {
     const interim = useGrowth || useAge ? coefs : [base, 0, 0];
     offsets = offsetsFor(lessons, interim, useGrowth, useAge, medianAge);
   }
+  // The board's band: the error the final fit actually leaves on the peers that taught it, at the
+  // 90th percentile of its absolute residuals. Every implied value is shown with it, so a reader
+  // sees the honest range, not a false precision.
+  const residuals: number[] = [];
+  for (const l of lessons) {
+    const pred = predict(l, coefs, offsets[l.category] ?? 0, useGrowth, useAge, medianAge);
+    residuals.push(Math.abs(l.target - pred));
+  }
+  residuals.sort((a, b) => a - b);
+  const band90 = residuals.length === 0 ? 0 : residuals[Math.min(residuals.length - 1, Math.floor(0.9 * residuals.length))]!;
   return {
     kept,
     coefs: { intercept: coefs[0]!, growth: useGrowth ? coefs[1]! : 0, ageYears: useAge ? coefs[2]! : 0 },
@@ -249,6 +262,7 @@ export function fitRadar(snapshot: Snapshot, folds = 5): Fit {
     lessons: lessons.length,
     categories: new Set(lessons.map((l) => l.category)).size,
     medianAgeYears: medianAge,
+    band90,
   };
 }
 
