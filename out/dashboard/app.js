@@ -30,9 +30,9 @@
 
   // --- the model, as the page runs it ----------------------------------------
 
-  // The page recomputes a row straight from the fit the board was ranked by — the fit's intercept
+  // The page recomputes a row straight from the fit the board was ranked by ï¿½ the fit's intercept
   // plus the category's offset, the fitted growth slope, and the age term only where the held-out
-  // folds kept it — and checks the number board.json carries, so the page's code and the board's
+  // folds kept it ï¿½ and checks the number board.json carries, so the page's code and the board's
   // data are visibly the same arithmetic. No protocol name is special-cased.
   const round4 = (x) => Math.round(x * 1e4) / 1e4;
   const impliedOf = (row, fit) => {
@@ -398,6 +398,15 @@
     }
   };
 
+  // --- the live region: the board speaks its state ---------------------------------
+
+  // Screen readers get the board's state announced on every render: how many rows the filters kept,
+  // which protocol's drawer is open. Polite, so it never talks over the reader's own cursor.
+  const live = el('p', { class: 'sub visually-hidden', 'aria-live': 'polite', role: 'status' });
+  const announce = (message) => {
+    live.textContent = message;
+  };
+
   // --- the render loop -------------------------------------------------------------
 
   function render() {
@@ -409,13 +418,17 @@
     shell.appendChild(state.tab === 'pre-token' ? boardTable() : liveTable());
     if (state.tab === 'pre-token') shell.appendChild(modelPanel());
     app.appendChild(shell);
+    app.appendChild(live);
     app.setAttribute('aria-busy', 'false');
+    announce(state.tab === 'pre-token'
+      ? `${filteredRows().length} of ${DATA.rows.length} protocols shown${state.selected ? ', detail open' : ''}`
+      : `${DATA.live.length} live-token protocols shown`);
     if (!dialog.isConnected) app.appendChild(dialog);
     if (state.selected) openDetail(state.selected);
   }
 
   // Keyboard: the board is driven from the keys too. Arrow keys walk the rows and open the detail
-  // drawer, j and k step the same walk, Escape closes the drawer — no mouse required anywhere.
+  // drawer, j and k step the same walk, Escape closes the drawer ï¿½ no mouse required anywhere.
   function moveSelection(offset) {
     const list = sortedRows(filteredRows());
     if (list.length === 0) return;

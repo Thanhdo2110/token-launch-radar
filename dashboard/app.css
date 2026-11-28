@@ -122,6 +122,12 @@ td .name .sub { font-size: 12px; }
 .chip-button[aria-pressed="true"] { border-color: var(--accent); color: var(--ink); }
 .chip-button:hover { color: var(--ink); }
 
+/* Visually hidden, present to ears: the live region and the skip link speak, never show */
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+
 /* Motion: the page answers, it does not bounce */
 .bar i { transition: width 220ms ease; }
 tbody tr, .tabs button, button.close, .button.primary { transition: background 120ms ease, color 120ms ease; }
