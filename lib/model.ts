@@ -116,6 +116,8 @@ export interface BoardRow {
 export interface RadarRow {
   rank: number;
   slug: string;
+  /** True when the snapshot's own watchlist names this slug: the floor the board must cover. */
+  watchlisted: boolean;
   name: string;
   category: string | null;
   chains: string[];
@@ -291,10 +293,11 @@ export function liveRows(snapshot: Snapshot): LiveRow[] {
 }
 
 /** A board row's compact form for data.js, with the farm plan generated in the page. */
-export function radarRow(row: BoardRow): RadarRow {
+export function radarRow(row: BoardRow, watchlist: Set<string>): RadarRow {
   return {
     rank: row.rank,
     slug: row.slug,
+    watchlisted: watchlist.has(row.slug),
     name: row.name,
     category: row.category,
     chains: row.chains,
@@ -326,7 +329,7 @@ export function buildRadar(snapshot: Snapshot, model: ModelConstants = MODEL, fi
     board_size: board.length,
     early_size: early,
     live_size: live.length,
-    rows: board.map(radarRow),
+    rows: board.map((r) => radarRow(r, new Set(snapshot.watchlist))),
     live,
   };
   return { board, radar };

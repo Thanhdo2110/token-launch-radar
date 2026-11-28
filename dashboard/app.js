@@ -237,7 +237,7 @@
       },
         el('td', { class: 'num', text: String(r.rank) }),
         el('td', null, el('div', { class: 'name' },
-          el('b', { text: r.name }),
+          el('b', { text: r.name }, r.watchlisted ? el('span', { class: 'badge', text: 'watchlist' }) : null),
           el('span', { class: 'sub', text: `${r.category || 'Other'} on ${chainList(r)}` }),
         )),
         el('td', { class: 'num', text: compactUsd(r.tvl_usd) }),
@@ -356,6 +356,13 @@
         el('div', null, el('span', { text: 'Maturity multiplier' }), el('b', { class: 'num', text: String(row.maturity_multiplier) })),
       ),
       el('p', { class: 'sub', text: `Model ${DATA.model_version}, fitted on the snapshot's own live-token protocols and kept to the terms held-out folds did not refuse. The multiple is ${(row.category || 'the unpriced universe')}\'s base, x${row.category_multiple}. The page recomputes this row as ${compactUsd(recomputed)}${recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.'} This is an estimate, not a price.` }),
+    ));
+    const universe = Math.exp(DATA.fit.coefs.intercept);
+    const catOffset = DATA.fit.offsets[row.category];
+    const catMultiple = Math.exp(DATA.fit.coefs.intercept + (catOffset ?? 0));
+    dialog.appendChild(el('section', { class: 'detail-section' },
+      el('h3', { text: 'Where this category sits' }),
+      el('p', { class: 'sub', text: `The comparable universe's bare base is x${universe.toFixed(3)} of TVL. ${row.category ? `${row.category} carries ${catOffset === undefined ? 'no live comparison, so it scores the bare base' : `a live comparison the folds kept, x${catMultiple.toFixed(3)}`}` : 'no category on record, so it scores the bare base'}. ${row.watchlisted ? 'This row is on the snapshot's own watchlist: the floor the board must cover.' : 'This row is early radar: below the watchlist floor, scored by the same fit.'}` }),
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan' }),
