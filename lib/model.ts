@@ -64,7 +64,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-5';
+export const MODEL_VERSION = 'radar-6';
 
 export { fitOdds, oddsFor, type Odds } from './odds.ts';
 import { fitOdds, oddsFor, type Odds } from './odds.ts';
@@ -195,6 +195,7 @@ export interface RadarRow {
   implied_value_usd: number;
   growth_multiplier: number;
   maturity_multiplier: number;
+  odds_multiplier: number;
   category_multiple: number;
   launch_odds: number;
   net_per_hour_usd: number;
@@ -350,6 +351,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL, fi
       growth_pct: s.growthPct,
       growth_multiplier: s.growthMultiplier,
       maturity_multiplier: s.maturityMultiplier,
+      odds_multiplier: s.oddsMultiplier,
       age_days: s.ageDays,
     },
     farm_steps: planSteps(s.p, s.age).map(stepText),
@@ -398,6 +400,7 @@ export function radarRow(row: BoardRow, watchlist: Set<string>): RadarRow {
     implied_value_usd: row.implied_value_usd,
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
+    odds_multiplier: row.model.odds_multiplier,
     category_multiple: row.model.category_multiple,
   };
 }

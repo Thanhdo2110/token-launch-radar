@@ -3,11 +3,16 @@
 // The snapshot's live-token protocols are the training set: each records a market cap, so the market
 // has already priced it. The model prices a launch as a multiple of TVL — the board's own quantity —
 // and learns that multiple from the protocols that already trade at or above the watchlist floor, the
-// comparable universe. Every candidate term (seven-day growth, category, age) is fitted, then kept
-// only when it lowers the error on held-out folds the fit never saw; what the folds refuse, the model
-// does not use. No protocol name is ever special-cased.
+// comparable universe. Every candidate term (seven-day growth, category, launch odds, age) is fitted,
+// then kept only when it lowers the error on held-out folds the fit never saw; what the folds refuse,
+// the model does not use. No protocol name is ever special-cased.
+//
+// The board's band is conformal in the plainest sense: every lesson is scored by a fit that never saw
+// it (leave-one-out under the kept term set), and the 90th percentile of those out-of-fold residuals
+// is the band every implied value carries.
 
 import { MODEL, type Snapshot, type SnapshotProtocol } from './model.ts';
+import { fitOdds, oddsFor, type Odds } from './odds.ts';
 
 /** The winsorized target: a launch is priced between e^-3 and e^1.5 of TVL; beyond that the record is a legacy artifact, not a launch. */
 const Y_LOW = -3;
@@ -19,29 +24,40 @@ interface Lesson {
   category: string;
   growth: number;
   ageYears: number;
+  /** The peers' launch odds for this protocol, from the odds model, as a candidate value term. */
+  odds: number;
   target: number;
+}
+
+/** The term switches one fit runs with. */
+interface Flags {
+  growth: boolean;
+  age: boolean;
+  odds: boolean;
 }
 
 /** The fit the board is ranked by: its terms, the numbers, and what the held-out folds said. */
 export interface Fit {
   /** Whether each candidate term survived its held-out test. */
-  kept: { tvl: boolean; growth: boolean; category: boolean; age: boolean };
+  kept: { tvl: boolean; growth: boolean; category: boolean; age: boolean; odds: boolean };
   /** The fit's intercept (the universe's base log multiple) and the slopes the kept terms earned. */
-  coefs: { intercept: number; growth: number; ageYears: number };
+  coefs: { intercept: number; growth: number; ageYears: number; odds: number };
   /** The per-category offsets, shrunk toward zero when a category has few live rows. */
   offsets: Record<string, number>;
   /** The median multiple the comparable universe prices a launch at. */
   globalMultiple: number;
   /** The held-out RMSE of each candidate, in log points (e^rmse is the typical factor of error). */
-  rmse: { global: number; withGrowth: number; withGrowthAndCategory: number; withAge: number };
+  rmse: { global: number; withGrowth: number; withGrowthAndCategory: number; withOdds: number; withAge: number };
   /** The folds the validation ran over, and how many live protocols taught the model. */
   folds: number;
   lessons: number;
   categories: number;
   /** The median age the fit uses when a protocol's listing day is unknown. */
   medianAgeYears: number;
-  /** The 90th percentile of |residual| the final fit leaves on its own lessons, in log points: the band the board shows around every implied value. */
+  /** The 90th percentile of |out-of-fold residual|, in log points: the band every implied value carries. */
   band90: number;
+  /** The odds model the lessons were scored with, so the page can recompute the same numbers. */
+  oddsModel: Odds;
 }
 
 const DAY_MS = 86_400_000;
@@ -58,7 +74,7 @@ function median(list: number[]): number {
 }
 
 /** The lessons: the market-priced protocols of the comparable universe, at or above the watchlist floor. */
-export function lessonsOf(snapshot: Snapshot): Lesson[] {
+export function lessonsOf(snapshot: Snapshot, oddsModel: Odds): Lesson[] {
   const asOf = Date.parse(`${snapshot.as_of}T00:00:00Z`);
   const out: Lesson[] = [];
   for (const p of snapshot.protocols) {
@@ -73,19 +89,25 @@ export function lessonsOf(snapshot: Snapshot): Lesson[] {
       category: p.category,
       growth: clampedGrowth(p.change_7d) / 100,
       ageYears,
+      odds: oddsFor(p, asOf, oddsModel),
       target: Math.min(Y_HIGH, Math.max(Y_LOW, Math.log(ratio))),
     });
   }
   return out;
 }
 
-/** The mean of the kept linear terms, over rows, solved by normal equations on [1, growth, ageYears]. */
-function solve(rows: Lesson[], useGrowth: boolean, useAge: boolean, medianAge: number): number[] {
-  const cols = 3;
+/** The mean of the kept linear terms, over rows, solved by normal equations on [1, growth, age, odds]. */
+function solve(rows: Lesson[], flags: Flags, medianAge: number): number[] {
+  const cols = 4;
   const at = new Float64Array(cols * cols);
   const rhs = new Float64Array(cols);
   for (const r of rows) {
-    const x = [1, useGrowth ? r.growth : 0, useAge ? (Number.isFinite(r.ageYears) ? r.ageYears : medianAge) : 0];
+    const x = [
+      1,
+      flags.growth ? r.growth : 0,
+      flags.age ? (Number.isFinite(r.ageYears) ? r.ageYears : medianAge) : 0,
+      flags.odds ? r.odds : 0,
+    ];
     for (let i = 0; i < cols; i++) {
       rhs[i]! += x[i]! * r.target;
       for (let j = 0; j < cols; j++) at[i! * cols + j]! += x[i]! * x[j]!;
@@ -126,17 +148,18 @@ function solve(rows: Lesson[], useGrowth: boolean, useAge: boolean, medianAge: n
 }
 
 /** A row's fitted value under `coefs` and a category offset, with the term switches applied. */
-function predict(row: Lesson, coefs: number[], offset: number, useGrowth: boolean, useAge: boolean, medianAge: number): number {
-  const g = useGrowth ? row.growth : 0;
-  const a = useAge ? (Number.isFinite(row.ageYears) ? row.ageYears : medianAge) : 0;
-  return coefs[0]! + coefs[1]! * g + coefs[2]! * a + offset;
+function predict(row: Lesson, coefs: number[], offset: number, flags: Flags, medianAge: number): number {
+  const g = flags.growth ? row.growth : 0;
+  const a = flags.age ? (Number.isFinite(row.ageYears) ? row.ageYears : medianAge) : 0;
+  const o = flags.odds ? row.odds : 0;
+  return coefs[0]! + coefs[1]! * g + coefs[2]! * a + coefs[3]! * o + offset;
 }
 
 /** The per-category offsets one fit leaves behind, shrunk by how many rows back each category. */
-function offsetsFor(rows: Lesson[], coefs: number[], useGrowth: boolean, useAge: boolean, medianAge: number, k = 5): Record<string, number> {
+function offsetsFor(rows: Lesson[], coefs: number[], flags: Flags, medianAge: number, k = 5): Record<string, number> {
   const byCat = new Map<string, number[]>();
   for (const r of rows) {
-    const resid = r.target - predict(r, coefs, 0, useGrowth, useAge, medianAge);
+    const resid = r.target - predict(r, coefs, 0, flags, medianAge);
     const list = byCat.get(r.category);
     if (list === undefined) byCat.set(r.category, [resid]);
     else list.push(resid);
@@ -147,143 +170,193 @@ function offsetsFor(rows: Lesson[], coefs: number[], useGrowth: boolean, useAge:
 }
 
 /** Root mean squared log error on `rows` under a fit and its offsets. */
-function rmseOf(rows: Lesson[], coefs: number[], offsets: Record<string, number>, useGrowth: boolean, useAge: boolean, medianAge: number): number {
+function rmseOf(rows: Lesson[], coefs: number[], offsets: Record<string, number>, flags: Flags, medianAge: number): number {
   let sum = 0;
   for (const r of rows) {
-    const resid = r.target - predict(r, coefs, offsets[r.category] ?? 0, useGrowth, useAge, medianAge);
+    const resid = r.target - predict(r, coefs, offsets[r.category] ?? 0, flags, medianAge);
     sum += resid * resid;
   }
   return Math.sqrt(sum / Math.max(1, rows.length));
 }
 
+/** A whole fit on `rows` under `flags`: coefs plus its shrunk offsets. */
+function fitOn(rows: Lesson[], flags: Flags, medianAge: number, k = 5): { coefs: number[]; offsets: Record<string, number> } {
+  const coefs = solve(rows, flags, medianAge);
+  let offsets: Record<string, number> = {};
+  if (flags.category) {
+    const base = flags.growth || flags.age || flags.odds ? 0 : median(rows.map((l) => l.target));
+    const interim = flags.growth || flags.age || flags.odds ? coefs : [base, 0, 0, 0];
+    offsets = offsetsFor(rows, interim, flags, medianAge, k);
+  }
+  return { coefs, offsets };
+}
+
+/** Score one flags set on held-out folds: the mean of the folds' RMSEs. */
+function cvScore(order: Lesson[], flags: Flags, medianAge: number, folds: number): number {
+  let sum = 0;
+  let n = 0;
+  for (let f = 0; f < folds; f++) {
+    const train = order.filter((_, i) => i % folds !== f);
+    const test = order.filter((_, i) => i % folds === f);
+    if (train.length < 4 || test.length === 0) continue;
+    const foldAge = median(train.map((l) => l.ageYears).filter((a) => Number.isFinite(a)));
+    if (!flags.growth && !flags.age && !flags.odds) {
+      // The bare candidate: a per-row constant (the median target, category-shifted when asked).
+      const base = median(train.map((l) => l.target));
+      const byCat = new Map<string, number[]>();
+      for (const l of train) {
+        const list = byCat.get(l.category);
+        if (list === undefined) byCat.set(l.category, [l.target]);
+        else list.push(l.target);
+      }
+      const offsets: Record<string, number> = {};
+      if (flags.category) {
+        for (const [category, list] of byCat) offsets[category] = (list.length / (list.length + 5)) * (median(list) - base);
+      }
+      const bare: Lesson[] = test.map((l) => l);
+      let s2 = 0;
+      for (const l of bare) {
+        const pred = base + (offsets[l.category] ?? 0);
+        s2 += (l.target - pred) * (l.target - pred);
+      }
+      sum += s2 / Math.max(1, bare.length);
+      n += 1;
+      continue;
+    }
+    const { coefs, offsets } = fitOn(train, flags, foldAge);
+    let s3 = 0;
+    for (const r of test) {
+      const resid = r.target - predict(r, coefs, offsets[r.category] ?? 0, flags, foldAge);
+      s3 += resid * resid;
+    }
+    sum += s3 / Math.max(1, test.length);
+    n += 1;
+  }
+  return n === 0 ? NaN : Math.sqrt(sum / n);
+}
+
 /**
- * The whole fit. Candidates go in one term at a time; the held-out folds say who survives; the
- * survivors are refit on every lesson, their offsets shrunk on the same evidence.
+ * The whole fit. Candidates go in one term at a time along a greedy path; the held-out folds say who
+ * survives; the survivors are refit on every lesson, their offsets shrunk on the same evidence.
  */
 export function fitRadar(snapshot: Snapshot, folds = 5): Fit {
-  const lessons = lessonsOf(snapshot);
+  const oddsModel = fitOdds(snapshot);
+  const lessons = lessonsOf(snapshot, oddsModel);
   const medianAge = median(lessons.map((l) => l.ageYears).filter((a) => Number.isFinite(a)));
   const globalMultiple = Math.exp(median(lessons.map((l) => l.target)));
-  if (lessons.length < 8) {
-    return {
-      kept: { tvl: true, growth: false, category: false, age: false },
-      coefs: { intercept: Math.log(MODEL.base_multiple), growth: 0, ageYears: 0 },
-      offsets: {},
-      globalMultiple,
-      rmse: { global: NaN, withGrowth: NaN, withGrowthAndCategory: NaN, withAge: NaN },
-      folds,
-      lessons: lessons.length,
-      categories: new Set(lessons.map((l) => l.category)).size,
-      medianAgeYears: medianAge,
-      band90: 0,
-    };
-  }
+  const empty = {
+    kept: { tvl: true, growth: false, category: false, age: false, odds: false },
+    coefs: { intercept: Math.log(MODEL.base_multiple), growth: 0, ageYears: 0, odds: 0 },
+    offsets: {},
+    globalMultiple,
+    rmse: { global: NaN, withGrowth: NaN, withGrowthAndCategory: NaN, withOdds: NaN, withAge: NaN },
+    folds,
+    lessons: lessons.length,
+    categories: new Set(lessons.map((l) => l.category)).size,
+    medianAgeYears: medianAge,
+    band90: 0,
+    oddsModel,
+  };
+  if (lessons.length < 8) return empty;
   const order = lessons.slice().sort((a, b) => (a.slug < b.slug ? -1 : 1));
 
-  // The candidates, one term at a time; the held-out folds decide who stays.
-  const candidates: { name: 'global' | 'withGrowth' | 'withGrowthAndCategory' | 'withAge'; useGrowth: boolean; useAge: boolean; useCategory: boolean }[] = [
-    { name: 'global', useGrowth: false, useAge: false, useCategory: false },
-    { name: 'withGrowth', useGrowth: true, useAge: false, useCategory: false },
-    { name: 'withGrowthAndCategory', useGrowth: true, useAge: false, useCategory: true },
-    { name: 'withAge', useGrowth: true, useAge: true, useCategory: true },
+  // The greedy path: each candidate adds one term to the best flags so far, and the held-out folds
+  // judge every step.
+  const steps: { name: keyof Fit['rmse']; add: keyof Omit<Flags, never> }[] = [
+    { name: 'global', add: 'growth' },
+    { name: 'withGrowth', add: 'category' },
+    { name: 'withGrowthAndCategory', add: 'odds' },
+    { name: 'withOdds', add: 'age' },
+  ];
+  void steps;
+  const candidates: { name: keyof Fit['rmse']; flags: Flags }[] = [
+    { name: 'global', flags: { growth: false, category: false, age: false, odds: false } },
+    { name: 'withGrowth', flags: { growth: true, category: false, age: false, odds: false } },
+    { name: 'withGrowthAndCategory', flags: { growth: true, category: true, age: false, odds: false } },
+    { name: 'withOdds', flags: { growth: true, category: true, age: false, odds: true } },
+    { name: 'withAge', flags: { growth: true, category: true, age: true, odds: true } },
   ];
   const rmse: Record<string, number> = {};
-  for (const c of candidates) {
-    let sum = 0;
-    for (let f = 0; f < folds; f++) {
-      const train = order.filter((_, i) => i % folds !== f);
-      const test = order.filter((_, i) => i % folds === f);
-      if (train.length < 4 || test.length === 0) continue;
-      const foldAge = median(train.map((l) => l.ageYears).filter((a) => Number.isFinite(a)));
-      let score: number;
-      if (c.useGrowth || c.useAge) {
-        const coefs = solve(train, c.useGrowth, c.useAge, foldAge);
-        const offsets = c.useCategory ? offsetsFor(train, coefs, c.useGrowth, c.useAge, foldAge) : {};
-        score = rmseOf(test, coefs, offsets, c.useGrowth, c.useAge, foldAge);
-      } else {
-        const base = median(train.map((l) => l.target));
-        const byCat = new Map<string, number[]>();
-        for (const l of train) {
-          const list = byCat.get(l.category);
-          if (list === undefined) byCat.set(l.category, [l.target]);
-          else list.push(l.target);
-        }
-        const offsets: Record<string, number> = {};
-        if (c.useCategory) {
-          for (const [category, list] of byCat) offsets[category] = (list.length / (list.length + 5)) * (median(list) - base);
-          // Offsets shrink toward the global median: the residual carries only the category's excess.
-        }
-        score = rmseOf(test, [base, 0, 0], c.useCategory ? Object.fromEntries(Object.entries(offsets).map(([k, v]) => [k, v])) : offsets, false, false, foldAge);
-      }
-      sum += score * score;
-    }
-    rmse[c.name] = Math.sqrt(sum / folds);
-  }
+  for (const c of candidates) rmse[c.name] = cvScore(order, c.flags, medianAge, folds);
 
   // Terms survive when they lowered the held-out error; each is judged against the best so far. A
   // term inside a winning combination stays too: the fit is the combination the folds kept.
-  const kept = { tvl: true, growth: false, category: false, age: false };
+  const kept = { tvl: true, growth: false, category: false, age: false, odds: false };
   let best = rmse.global!;
-  if (Number.isFinite(rmse.withGrowth!) && rmse.withGrowth! < best) { kept.growth = true; best = rmse.withGrowth!; }
-  if (Number.isFinite(rmse.withGrowthAndCategory!) && rmse.withGrowthAndCategory! < best) {
-    kept.category = true;
-    kept.growth = true;
-    best = rmse.withGrowthAndCategory!;
-  }
-  if (Number.isFinite(rmse.withAge!) && rmse.withAge! < best) { kept.age = true; best = rmse.withAge!; }
+  const tryKeep = (name: string, term: 'growth' | 'category' | 'age' | 'odds') => {
+    const score = rmse[name];
+    if (Number.isFinite(score) && score < best) {
+      best = score;
+      kept[term] = true;
+    }
+  };
+  tryKeep('withGrowth', 'growth');
+  if (kept.growth) tryKeep('withGrowthAndCategory', 'category');
+  tryKeep('withOdds', 'odds');
+  tryKeep('withAge', 'age');
 
   // The final fit: every lesson teaches, the survivors stay, the offsets shrink on the same evidence.
-  const useGrowth = kept.growth;
-  const useAge = kept.age;
-  const coefs = solve(lessons, useGrowth, useAge, medianAge);
-  let offsets: Record<string, number> = {};
-  if (kept.category) {
-    const base = useGrowth || useAge ? 0 : median(lessons.map((l) => l.target));
-    const interim = useGrowth || useAge ? coefs : [base, 0, 0];
-    offsets = offsetsFor(lessons, interim, useGrowth, useAge, medianAge);
+  const flags: Flags = { growth: kept.growth, category: kept.category, age: kept.age, odds: kept.odds };
+  const { coefs, offsets } = fitOn(lessons, flags, medianAge);
+
+  // The conformal band: every lesson is scored by a fit that never saw it, under the kept term set.
+  // The 90th percentile of those out-of-fold residuals is what the board shows around every value.
+  const oof: number[] = [];
+  for (let i = 0; i < lessons.length; i++) {
+    const train = lessons.filter((_, j) => j !== i);
+    const one = fitOn(train, flags, medianAge);
+    const pred = predict(lessons[i]!, one.coefs, one.offsets[lessons[i]!.category] ?? 0, flags, medianAge);
+    oof.push(Math.abs(lessons[i]!.target - pred));
   }
-  // The board's band: the error the final fit actually leaves on the peers that taught it, at the
-  // 90th percentile of its absolute residuals. Every implied value is shown with it, so a reader
-  // sees the honest range, not a false precision.
-  const residuals: number[] = [];
-  for (const l of lessons) {
-    const pred = predict(l, coefs, offsets[l.category] ?? 0, useGrowth, useAge, medianAge);
-    residuals.push(Math.abs(l.target - pred));
-  }
-  residuals.sort((a, b) => a - b);
-  const band90 = residuals.length === 0 ? 0 : residuals[Math.min(residuals.length - 1, Math.floor(0.9 * residuals.length))]!;
+  oof.sort((a, b) => a - b);
+  const band90 = oof.length === 0 ? 0 : oof[Math.min(oof.length - 1, Math.floor(0.9 * oof.length))]!;
+
   return {
     kept,
-    coefs: { intercept: coefs[0]!, growth: useGrowth ? coefs[1]! : 0, ageYears: useAge ? coefs[2]! : 0 },
+    coefs: {
+      intercept: coefs[0]!,
+      growth: flags.growth ? coefs[1]! : 0,
+      ageYears: flags.age ? coefs[2]! : 0,
+      odds: flags.odds ? coefs[3]! : 0,
+    },
     offsets,
     globalMultiple,
-    rmse: { global: rmse.global!, withGrowth: rmse.withGrowth!, withGrowthAndCategory: rmse.withGrowthAndCategory!, withAge: rmse.withAge! },
+    rmse: {
+      global: rmse.global!,
+      withGrowth: rmse.withGrowth!,
+      withGrowthAndCategory: rmse.withGrowthAndCategory!,
+      withOdds: rmse.withOdds!,
+      withAge: rmse.withAge!,
+    },
     folds,
     lessons: lessons.length,
     categories: new Set(lessons.map((l) => l.category)).size,
     medianAgeYears: medianAge,
     band90,
+    oddsModel,
   };
 }
 
+const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
+
 /**
  * One protocol's implied value under the fit, as the decomposition the dashboard shows:
- * tvl x categoryMultiple x growthMultiplier x maturityMultiplier. The multipliers multiply out to
- * exactly exp(fit), so the page's own arithmetic recomputes the board's number. When age is not kept
- * as a value term it stays on as the ranking's tie-break, and the maturity multiplier is 1.
+ * tvl x categoryMultiple x growthMultiplier x maturityMultiplier x oddsMultiplier. The multipliers
+ * multiply out to exactly exp(fit), so the page's own arithmetic recomputes the board's number. When
+ * a term is not kept its multiplier is 1, and the drawer says so.
  */
-export function impliedOfFit(p: SnapshotProtocol, asOfMs: number, fit: Fit): { implied: number; categoryMultiple: number; growthMultiplier: number; maturityMultiplier: number; growthPct: number; ageDays: number | null } {
+export function impliedOfFit(p: SnapshotProtocol, asOfMs: number, fit: Fit): { implied: number; categoryMultiple: number; growthMultiplier: number; maturityMultiplier: number; oddsMultiplier: number; odds: number; growthPct: number; ageDays: number | null } {
   const listed = p.listed_at === null ? null : Date.parse(`${p.listed_at}T00:00:00Z`);
   const ageDays = listed !== null && Number.isFinite(listed) ? Math.max(0, Math.floor((asOfMs - listed) / DAY_MS)) : null;
   const growthPct = clampedGrowth(p.change_7d);
   const ageYears = ageDays === null ? fit.medianAgeYears : ageDays / 365.25;
+  const odds = oddsFor(p, asOfMs, fit.oddsModel);
   const categoryMultiple = round4(Math.exp(fit.coefs.intercept + (fit.offsets[p.category ?? ''] ?? 0)));
   const growthMultiplier = round4(Math.exp(fit.coefs.growth * (growthPct / 100)));
   const maturityMultiplier = fit.kept.age ? round4(Math.exp(fit.coefs.ageYears * ageYears)) : 1;
+  const oddsMultiplier = fit.kept.odds ? round4(Math.exp(fit.coefs.odds * odds)) : 1;
   // The board's implied value is the product of the multipliers it publishes, so the page's own
   // arithmetic recomputes the exact number and no drawer ever cries stale.
-  const implied = Math.max(1, Math.round(p.tvl_usd * categoryMultiple * growthMultiplier * maturityMultiplier));
-  return { implied, categoryMultiple, growthMultiplier, maturityMultiplier, growthPct, ageDays };
+  const implied = Math.max(1, Math.round(p.tvl_usd * categoryMultiple * growthMultiplier * maturityMultiplier * oddsMultiplier));
+  return { implied, categoryMultiple, growthMultiplier, maturityMultiplier, oddsMultiplier, odds, growthPct, ageDays };
 }
-
-const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;

@@ -42,7 +42,21 @@
     const growthMultiplier = round4(Math.exp(fit.coefs.growth * (growth / 100)));
     const ageYears = (row.age_days ?? fit.medianAgeYears) / 365.25;
     const maturityMultiplier = fit.kept.age ? round4(Math.exp(fit.coefs.ageYears * ageYears)) : 1;
-    return Math.max(1, Math.round(row.tvl_usd * categoryMultiple * growthMultiplier * maturityMultiplier));
+    const oddsMultiplier = fit.kept.odds ? round4(Math.exp(fit.coefs.odds * rowOdds(row, fit.oddsModel || DATA.odds))) : 1;
+    return Math.max(1, Math.round(row.tvl_usd * categoryMultiple * growthMultiplier * maturityMultiplier * oddsMultiplier));
+  };
+  // The launch odds, recomputed client-side exactly as lib/odds.ts does server-side, so the drawer's
+  // arithmetic matches the board's number with no server in the loop.
+  const ODDS_BANDS = [[0.25, '0-3m'], [0.5, '3-6m'], [1, '6-12m'], [2, '1-2y'], [Infinity, '2y+']];
+  const rowOdds = (row, o) => {
+    if (!o) return 0.5;
+    const ageYears = (row.age_days ?? NaN) / 365.25;
+    const band = Number.isFinite(ageYears) ? (ODDS_BANDS.find(([max]) => ageYears <= max) || ODDS_BANDS[4])[1] : 'unknown';
+    const category = row.category || 'Other';
+    if (o.kept.category && o.kept.band) return o.rates[`${category}|${band}`] ?? o.global;
+    if (o.kept.category) return o.rates[category] ?? o.global;
+    if (o.kept.band) return o.rates[band] ?? o.global;
+    return o.global;
   };
 
   // --- a tiny element builder -------------------------------------------------
@@ -345,6 +359,7 @@
       ['TVL only (the universe\'s median multiple)', fit.rmse.global, fit.kept.tvl],
       ['+ seven-day growth', fit.rmse.withGrowth, fit.kept.growth],
       ['+ category offsets', fit.rmse.withGrowthAndCategory, fit.kept.category],
+      ['+ launch odds in the value fit', fit.rmse.withOdds, fit.kept.odds],
       ['+ age with no token', fit.rmse.withAge, fit.kept.age],
     ];
     return el('section', { class: 'panel model' },
@@ -428,7 +443,7 @@
         el('div', null, el('span', { text: 'Growth multiplier' }), el('b', { class: 'num', text: String(row.growth_multiplier) })),
         el('div', null, el('span', { text: 'Maturity multiplier' }), el('b', { class: 'num', text: String(row.maturity_multiplier) })),
       ),
-      el('p', { class: 'sub', text: `Model ${DATA.model_version}, fitted on the snapshot's own live-token protocols and kept to the terms held-out folds did not refuse. The multiple is ${(row.category || 'the unpriced universe')}\'s base, x${row.category_multiple}. The page recomputes this row as ${compactUsd(recomputed)}${recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.'} The fit's own residuals hold 90% of its lessons inside a ±${(Math.exp(DATA.fit?.band90 ?? 0) - 1).toFixed(0)} factor band, so this row reads ${compactUsd(row.implied_low_usd ?? recomputed)} to ${compactUsd(row.implied_high_usd ?? recomputed)}; the board ranks the midpoints. This is an estimate, not a price.` }),
+      el('p', { class: 'sub', text: `Model ${DATA.model_version}, fitted on the snapshot's own live-token protocols and kept to the terms held-out folds did not refuse. The multiple is ${(row.category || 'the unpriced universe')}\'s base, x${row.category_multiple}. The page recomputes this row as ${compactUsd(recomputed)}${recomputed === row.implied_value_usd ? ', the same number board.json carries.' : ', which differs from the board: the data would be stale.'} The band is out-of-fold: every peer was scored by a refit that never saw it, and 90% of those residuals fall inside a ±${(Math.exp(DATA.fit?.band90 ?? 0) - 1).toFixed(0)} factor band, so this row reads ${compactUsd(row.implied_low_usd ?? recomputed)} to ${compactUsd(row.implied_high_usd ?? recomputed)}; the board ranks the midpoints. This is an estimate, not a price.` }),
     ));
     const universe = Math.exp(DATA.fit.coefs.intercept);
     const catOffset = DATA.fit.offsets[row.category];
