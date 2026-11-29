@@ -297,7 +297,11 @@
         )),
         el('td', { class: 'num', text: oddsText(r.launch_odds) }),
         el('td', { class: `num ${r.net_per_hour_usd >= 0 ? 'pos' : 'neg'}`, text: `${compactUsd(r.net_per_hour_usd)}/h` }),
-        el('td', null, el('span', { class: 'status', text: 'no token' })),
+        (() => {
+          const first = (r.farm_steps && r.farm_steps[0]) || '';
+          const at = first.indexOf(' Cost: ');
+          return el('td', null, el('span', { class: 'plan-preview', title: first, text: first.slice(0, at >= 0 ? at : 60) }));
+        })(),
       ));
     }
     return el('div', { class: 'panel' },
@@ -313,7 +317,7 @@
             sortHeader('implied', 'Implied value'),
             sortHeader('odds', 'Odds'),
             sortHeader('net', 'Net per hour'),
-            el('th', { scope: 'col', text: 'Token' }),
+            el('th', { scope: 'col', text: 'Farm plan' }),
           )),
           tbody,
         ),

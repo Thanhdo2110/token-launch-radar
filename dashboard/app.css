@@ -90,7 +90,7 @@ input[type="search"]:focus, select:focus { outline: 2px solid var(--accent); out
 
 /* Table */
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel); overflow: hidden; }
-.table-wrap { overflow-x: auto; }
+.table-wrap { overflow-x: hidden; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; }
 caption { text-align: left; padding: var(--step-4) var(--step-4) 0; color: var(--muted); font-size: 13px; }
 th, td { text-align: left; padding: 10px var(--step-4); border-bottom: 1px solid var(--border); vertical-align: middle; }
@@ -178,3 +178,6 @@ button.close { background: var(--surface-2); border: 1px solid var(--border); bo
   .top { flex-wrap: wrap; }
   .equation { grid-template-columns: 1fr 1fr; }
 }
+
+/* The farm plan's first step, right on the row. */
+.plan-preview { display: inline-block; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; vertical-align: middle; }

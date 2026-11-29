@@ -64,7 +64,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it and the rules quote it. */
-export const MODEL_VERSION = 'radar-6';
+export const MODEL_VERSION = 'radar-7';
 
 export { fitOdds, oddsFor, type Odds } from './odds.ts';
 import { fitOdds, oddsFor, type Odds } from './odds.ts';
@@ -203,6 +203,8 @@ export interface RadarRow {
   /** The fit's honest band around this row's implied value. */
   implied_low_usd: number;
   implied_high_usd: number;
+  /** The farm plan, right on the row, so the board shows how to farm while it ranks. */
+  farm_steps: string[];
   /** The full costed verdict, so the detail view can show the math, not just the result. */
   verdict: BoardRow['verdict'];
 }
@@ -388,6 +390,7 @@ export function radarRow(row: BoardRow, watchlist: Set<string>): RadarRow {
     integrity: row.integrity,
     implied_low_usd: row.implied_low_usd,
     implied_high_usd: row.implied_high_usd,
+    farm_steps: row.farm_steps,
     verdict: row.verdict,
     name: row.name,
     category: row.category,
